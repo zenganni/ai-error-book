@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AI 错题本 · 离线</title>
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #f0f6ff;
+        color: #1e293b;
+        font-family: 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+        text-align: center;
+        padding: 24px;
+      }
+      .icon { font-size: 56px; }
+      h1 { font-size: 20px; margin: 16px 0 8px; }
+      p { color: #64748b; font-size: 14px; max-width: 320px; line-height: 1.7; }
+      button {
+        margin-top: 24px;
+        height: 40px;
+        padding: 0 24px;
+        border: 0;
+        border-radius: 8px;
+        background: #2563eb;
+        color: #fff;
+        font-size: 14px;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <div>
+      <div class="icon">📡</div>
+      <h1>当前处于离线状态</h1>
+      <p>页面暂时无法加载。已录入的错题保存在本机，恢复网络后即可继续使用。</p>
+      <button onclick="location.reload()">重新加载</button>
+    </div>
+  </body>
+</html>

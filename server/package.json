@@ -1,0 +1,22 @@
+{
+  "name": "ai-error-book-server",
+  "version": "1.0.0",
+  "description": "AI 错题本后端服务 (Express + Prisma，双库 SQLite/PostgreSQL)",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "test": "node --test --test-concurrency=1 \"test/**/*.test.js\""
+  },
+  "dependencies": {
+    "ai-error-notebook": "file:..",
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "express": "^4.21.0",
+    "express-rate-limit": "^7.4.0",
+    "jsonwebtoken": "^9.0.2",
+    "multer": "^1.4.5-lts.1",
+    "node-cron": "^3.0.3",
+    "pinyin-pro": "^3.6.0"
+  }
+}

@@ -1,0 +1,697 @@
+// =====================================================================
+// AI 错题本 · Prisma Schema（ENG-002 V2.2 · 本期 26 表 / 7 域）
+// 依据：PRJ-2026-042-ENG-001《接口与数据库命名规范》V1.2
+//
+// 双库红线（ENG-001 §3.1）：
+//   1) 本文件为 SQLite 变体；PostgreSQL 变体见 prisma/pg/schema.prisma，
+//      两者除 datasource.provider 外逐字一致（Prisma 不允许 provider 用 env()，
+//      故以「同内容双 schema + 各自迁移目录」实现双 provider）。
+//      · SQLite：prisma/schema.prisma   + prisma/migrations/
+//      · PG    ：prisma/pg/schema.prisma + prisma/pg/migrations/
+//   2) 严禁使用任一库私有特性：无数组列、无 Json 列、无 @db.* 原生类型、
+//      无 PG 原生 ENUM（枚举统一落 TEXT，取值校验由应用层枚举常量承担）。
+//   3) 库内对象小写 snake_case，Prisma 层 PascalCase/camelCase，全部经 @map 映射。
+//   4) 一切 @@index / @@unique 显式 map 命名，不依赖默认名（两库默认名规则不同）。
+//   5) 每张用户域表含 user_id，且首个复合索引以 user_id 开头（ACC-07 隔离查询）。
+//      协同域以归属主体列（teacher_id / user_id）作为首索引前导列。
+//
+// 模型顺序与 ENG-002 §4.2 登记表一致：
+//   ===== IDENTITY / ENTRY / PRACTICE / SHEET / AI / OPS / COLLAB =====
+// =====================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// =====================================================================
+// ===== IDENTITY 身份域 =====
+// =====================================================================
+
+/// 账号主体。role 取值：ADMIN | USER | TEACHER | PARENT（V2.2 起四值，TEXT 存储 + 应用层校验；
+/// SCHOOL_ADMIN 仍属附录 A 冻结命名，本期不得写入）
+model User {
+  id                 String   @id @default(cuid())
+  email              String   @unique(map: "uq_users_email")
+  passwordHash       String   @map("password_hash")
+  name               String
+  role               String   @default("USER")
+  stage              String?
+  enrollYear         Int?     @map("enroll_year")
+  language           String   @default("ZH")
+  isActive           Boolean  @default(true) @map("is_active")
+  mustChangePassword Boolean  @default(false) @map("must_change_password")
+  /// 家长码（E105 惰性生成的 6 位数字，一人一码、可分享；解绑不影响码本身）
+  parentCode         String?  @unique(map: "uq_users_parent_code") @map("parent_code")
+  lastLoginAt        DateTime? @map("last_login_at")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  notebooks      Notebook[]
+  wrongEntries   WrongEntry[]
+  entryImages    EntryImage[]
+  tags           Tag[]
+  entryTags      EntryTag[]
+  practiceRecords PracticeRecord[]
+  reviewLogs     ReviewLog[]
+  sheetSessions  SheetSession[]
+  sheetPages     SheetPage[]
+  sheetQuestions SheetQuestion[]
+  aiCallLogs     AiCallLog[]
+  dataTasks      DataTask[]
+  auditLogs      AuditLog[]
+  apiCredentials ApiCredential[]
+
+  classes        Class[]
+  classMembers   ClassMember[]
+  assignments    Assignment[]
+  submissions    AssignmentSubmission[]
+  parentAsParent ParentBinding[] @relation("ParentBindingParent")
+  parentAsChild  ParentBinding[] @relation("ParentBindingStudent")
+  bindingCodes   BindingCode[]
+  remindersAsParent StudyReminder[] @relation("StudyReminderParent")
+  remindersAsChild  StudyReminder[] @relation("StudyReminderChild")
+
+  @@index([role, isActive], map: "idx_users_role_active")
+  @@map("users")
+}
+
+// =====================================================================
+// ===== ENTRY 错题域 =====
+// =====================================================================
+
+/// 错题本。entry_count 为计数缓存，随错题增删在事务内维护
+model Notebook {
+  id          String   @id @default(cuid())
+  userId      String   @map("user_id")
+  name        String
+  description String?
+  coverColor  String?  @map("cover_color")
+  subject     String?
+  entryCount  Int      @default(0) @map("entry_count")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  user    User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  entries WrongEntry[]
+
+  @@index([userId, createdAt], map: "idx_notebooks_user_created")
+  @@index([userId, subject], map: "idx_notebooks_user_subject")
+  @@unique([userId, name], map: "uq_notebooks_user_name")
+  @@map("notebooks")
+}
+
+/// 错题主表（核心实体）。
+/// subject: MATH|ENGLISH|CHINESE|PHYSICS|CHEMISTRY|BIOLOGY|HISTORY|GEOGRAPHY|POLITICS|GENERAL
+/// error_status: WRONG|UNANSWERED|UNKNOWN   mastery: NEW|REVIEWING|MASTERED
+/// source: CAPTURE|SCREENSHOT|SHEET|OCR|MANUAL|EXTERNAL
+model WrongEntry {
+  id             String    @id @default(cuid())
+  userId         String    @map("user_id")
+  notebookId     String    @map("notebook_id")
+  subject        String?
+  gradeTerm      String?   @map("grade_term")
+  paperLevel     String?   @map("paper_level")
+  errorStatus    String    @default("UNKNOWN") @map("error_status")
+  mastery        String    @default("NEW")
+  reviewStage    Int       @default(0) @map("review_stage")
+  nextReviewAt   DateTime? @map("next_review_at")
+  masteredAt     DateTime? @map("mastered_at")
+  stem           String
+  answer         String?
+  analysis       String?
+  note           String?
+  source         String    @default("MANUAL")
+  sourceMeta     String?   @map("source_meta") // JSON 文本：仅展示数据，禁止作筛选条件
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  notebook        Notebook         @relation(fields: [notebookId], references: [id], onDelete: Cascade)
+  images          EntryImage[]
+  tags            EntryTag[]
+  practiceRecords PracticeRecord[]
+  reviewLogs      ReviewLog[]
+  sheetQuestions  SheetQuestion[]
+  assignmentQuestions AssignmentQuestion[]
+
+  @@index([userId, createdAt], map: "idx_wrong_entries_user_created")
+  @@index([userId, nextReviewAt], map: "idx_wrong_entries_user_next_review")
+  @@index([notebookId], map: "idx_wrong_entries_notebook")
+  @@index([userId, mastery], map: "idx_wrong_entries_user_mastery")
+  @@index([userId, subject], map: "idx_wrong_entries_user_subject")
+  @@map("wrong_entries")
+}
+
+/// 通用图片存储。POST /api/uploads 返回的 imageId 即本表 id；整卷页图与切片同表，用 kind 区分。
+/// kind: ORIGINAL|CROP|MASKED|SHEET_PAGE|QUESTION_ORIGINAL|QUESTION_MASKED|ASSIGNMENT_Q|SUBMISSION
+/// question_frame / handwriting_frame 为坐标帧 JSON 文本，仅展示用
+model EntryImage {
+  id                String   @id @default(cuid())
+  userId            String   @map("user_id")
+  entryId           String?  @map("entry_id")
+  kind              String   @default("ORIGINAL")
+  imagePath         String   @map("image_path")
+  originalSlicePath String?  @map("original_slice_path")
+  maskedSlicePath   String?  @map("masked_slice_path")
+  questionFrame     String?  @map("question_frame")
+  handwritingFrame  String?  @map("handwriting_frame")
+  sha256            String
+  sortOrder         Int      @default(0) @map("sort_order")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  entry      WrongEntry? @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  sheetPages SheetPage[]
+  assignmentQuestions AssignmentQuestion[]
+
+  @@index([userId, createdAt], map: "idx_entry_images_user_created")
+  @@index([entryId], map: "idx_entry_images_entry")
+  @@index([sha256], map: "idx_entry_images_sha256")
+  @@map("entry_images")
+}
+
+/// 知识点标签树（自引用）。系统标签 user_id 为空且 scope=SYSTEM，受保护禁删改。
+/// scope: SYSTEM|CUSTOM
+model Tag {
+  id         String   @id @default(cuid())
+  userId     String?  @map("user_id")
+  parentId   String?  @map("parent_id")
+  name       String
+  scope      String   @default("CUSTOM")
+  subject    String?
+  sortOrder  Int      @default(0) @map("sort_order")
+  entryCount Int      @default(0) @map("entry_count")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  user      User?      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parent    Tag?       @relation("TagTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children  Tag[]      @relation("TagTree")
+  entryTags EntryTag[]
+
+  @@index([userId, parentId], map: "idx_tags_user_parent")
+  @@unique([userId, parentId, name], map: "uq_tags_user_parent_name")
+  @@index([scope, subject], map: "idx_tags_scope_subject")
+  @@map("tags")
+}
+
+/// 错题-标签多对多连接表（两实体单数按字母序拼接）
+model EntryTag {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  entryId   String   @map("entry_id")
+  tagId     String   @map("tag_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user  User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  entry WrongEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  tag   Tag        @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@unique([entryId, tagId], map: "uq_entry_tags_entry_tag")
+  @@index([userId, tagId], map: "idx_entry_tags_user_tag")
+  @@index([tagId], map: "idx_entry_tags_tag")
+  @@map("entry_tags")
+}
+
+// =====================================================================
+// ===== PRACTICE 练习复习域 =====
+// =====================================================================
+
+/// 举一反三练习记录。difficulty: EASY|MEDIUM|HARD|CHALLENGE  result: CORRECT|WRONG
+model PracticeRecord {
+  id              String    @id @default(cuid())
+  userId          String    @map("user_id")
+  entryId         String?   @map("entry_id")
+  subject         String?
+  difficulty      String
+  stem            String
+  referenceAnswer String    @map("reference_answer")
+  userAnswer      String?   @map("user_answer")
+  result          String?
+  isCorrect       Boolean?  @map("is_correct")
+  judgeNote       String?   @map("judge_note")
+  answeredAt      DateTime? @map("answered_at")
+  judgedAt        DateTime? @map("judged_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  user  User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  entry WrongEntry? @relation(fields: [entryId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt], map: "idx_practice_user_created")
+  @@index([userId, difficulty], map: "idx_practice_user_difficulty")
+  @@index([entryId], map: "idx_practice_entry")
+  @@map("practice_records")
+}
+
+/// 复习判定流水（每次推进/重置追加一条；错题表上的 review_stage/next_review_at 为快照）
+model ReviewLog {
+  id            String   @id @default(cuid())
+  userId        String   @map("user_id")
+  entryId       String   @map("entry_id")
+  reviewStage   Int      @map("review_stage")
+  previousStage Int?     @map("previous_stage")
+  result        String
+  nextReviewAt  DateTime? @map("next_review_at")
+  note          String?
+  reviewedAt    DateTime @default(now()) @map("reviewed_at")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  user  User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  entry WrongEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+
+  @@index([userId, reviewedAt], map: "idx_review_logs_user_reviewed")
+  @@index([entryId], map: "idx_review_logs_entry")
+  @@index([userId, nextReviewAt], map: "idx_review_logs_user_next")
+  @@map("review_logs")
+}
+
+// =====================================================================
+// ===== SHEET 整卷OCR域 =====
+// =====================================================================
+
+/// 整卷/OCR 会话。source: SHEET|OCR
+/// status: UPLOADED|ANALYZING|SELECTING|VERIFYING|DONE|FAILED
+model SheetSession {
+  id             String    @id @default(cuid())
+  userId         String    @map("user_id")
+  title          String
+  source         String
+  status         String    @default("UPLOADED")
+  pageCount      Int       @default(0) @map("page_count")
+  questionCount  Int       @default(0) @map("question_count")
+  confirmedCount Int       @default(0) @map("confirmed_count")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+  completedAt    DateTime? @map("completed_at")
+
+  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pages     SheetPage[]
+  questions SheetQuestion[]
+
+  @@index([userId, createdAt], map: "idx_sheet_sessions_user_created")
+  @@index([userId, status], map: "idx_sheet_sessions_user_status")
+  @@map("sheet_sessions")
+}
+
+/// 整卷会话页。image_id 指向 entry_images（kind=SHEET_PAGE）
+model SheetPage {
+  id         String   @id @default(cuid())
+  sessionId  String   @map("session_id")
+  userId     String   @map("user_id")
+  imageId    String   @map("image_id")
+  sortOrder  Int      @map("sort_order")
+  imagePath  String   @map("image_path")
+  sha256     String?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  session SheetSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  user    User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  image   EntryImage   @relation(fields: [imageId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, sortOrder], map: "uq_sheet_pages_session_order")
+  @@index([userId, createdAt], map: "idx_sheet_pages_user")
+  @@map("sheet_pages")
+}
+
+/// 整卷拆出的单题（题号用 sort_order，qid 不落库）
+/// status: PENDING|OK|FAILED
+model SheetQuestion {
+  id                String   @id @default(cuid())
+  sessionId         String   @map("session_id")
+  userId            String   @map("user_id")
+  sortOrder         Int      @map("sort_order")
+  status            String   @default("PENDING")
+  isSelected        Boolean  @default(true) @map("is_selected")
+  questionFrame     String?  @map("question_frame")
+  handwritingFrame  String?  @map("handwriting_frame")
+  originalSlicePath String?  @map("original_slice_path")
+  maskedSlicePath   String?  @map("masked_slice_path")
+  stem              String?
+  answer            String?
+  analysis          String?
+  subject           String?
+  mastery           String?
+  entryId           String?  @map("entry_id")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  session SheetSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  user    User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  entry   WrongEntry?  @relation(fields: [entryId], references: [id], onDelete: SetNull)
+
+  @@unique([sessionId, sortOrder], map: "uq_sheet_questions_session_order")
+  @@index([userId, status], map: "idx_sheet_questions_user_status")
+  @@map("sheet_questions")
+}
+
+// =====================================================================
+// ===== AI 配置域 =====
+// =====================================================================
+
+/// 四用途 AI 配置（一用途一行）。feature: GENERAL|SHEET|OCR|PRACTICE
+/// encrypted_api_key 为密文；响应仅返回掩码，日志禁止输出
+/// cost_limit 为月度费用上限（元，null 表示不限），列已在迁移 20261014000001 建好
+model AiConfig {
+  id              String   @id @default(cuid())
+  feature         String   @unique(map: "uq_ai_configs_feature")
+  provider        String
+  endpoint        String
+  encryptedApiKey String?  @map("encrypted_api_key")
+  model           String
+  timeout         Int      @default(180)
+  costLimit       Int?     @map("cost_limit")
+  isActive        Boolean  @default(true) @map("is_active")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@map("ai_configs")
+}
+
+/// AI 提示词模板（分析/讲题/练习，seed 内置三套默认）
+model PromptTemplate {
+  id        String   @id @default(cuid())
+  feature   String
+  name      String
+  content   String
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([feature, name], map: "uq_prompt_templates_feature_name")
+  @@index([feature, isActive], map: "idx_prompt_templates_feature_active")
+  @@map("prompt_templates")
+}
+
+/// AI 调用流水（支撑调用量统计与失败排查，脱敏）。status: PENDING|OK|FAILED
+model AiCallLog {
+  id               String   @id @default(cuid())
+  userId           String?  @map("user_id")
+  feature          String
+  model            String
+  status           String
+  latencyMs        Int?     @map("latency_ms")
+  promptTokens     Int?     @map("prompt_tokens")
+  completionTokens Int?     @map("completion_tokens")
+  isCached         Boolean  @default(false) @map("is_cached")
+  errorCode        String?  @map("error_code")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt], map: "idx_ai_call_logs_user_created")
+  @@index([feature, createdAt], map: "idx_ai_call_logs_feature_created")
+  @@map("ai_call_logs")
+}
+
+/// 系统级键值配置（注册开关、备份版本、系统参数），由 seed 写入默认键
+model AppConfig {
+  key         String   @id
+  value       String
+  description String?
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("app_configs")
+}
+
+// =====================================================================
+// ===== OPS 运维域 =====
+// =====================================================================
+
+/// 导入/导出长耗时任务。type: EXPORT_JSON|EXPORT_MD|EXPORT_PDF|EXPORT_PRACTICE|IMPORT
+/// status: PENDING|RUNNING|DONE|FAILED
+model DataTask {
+  id           String    @id @default(cuid())
+  userId       String    @map("user_id")
+  type         String
+  status       String    @default("PENDING")
+  progress     Int       @default(0)
+  artifactPath String?   @map("artifact_path")
+  artifactName String?   @map("artifact_name")
+  sizeBytes    Int?      @map("size_bytes")
+  precheckMeta String?   @map("precheck_meta")
+  errorCode    String?   @map("error_code")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  completedAt  DateTime? @map("completed_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt], map: "idx_data_tasks_user_created")
+  @@index([userId, type, status], map: "idx_data_tasks_user_type_status")
+  @@map("data_tasks")
+}
+
+/// 审计与系统日志（脱敏）。level: INFO|WARN|ERROR
+/// 严禁写入 password/passwordHash/apiKey/Authorization/Base64/堆栈
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?  @map("user_id")
+  action     String
+  targetType String?  @map("target_type")
+  targetId   String?  @map("target_id")
+  level      String
+  message    String
+  ip         String?
+  userAgent  String?  @map("user_agent")
+  detailMeta String?  @map("detail_meta")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt], map: "idx_audit_logs_created")
+  @@index([userId, createdAt], map: "idx_audit_logs_user_created")
+  @@index([level, createdAt], map: "idx_audit_logs_level_created")
+  @@map("audit_logs")
+}
+
+/// 对外 Openclaw 凭证。status: ACTIVE|REVOKED
+model ApiCredential {
+  id              String    @id @default(cuid())
+  userId          String?   @map("user_id")
+  name            String
+  accessKeyId     String    @unique(map: "uq_api_credentials_access_key") @map("access_key_id")
+  encryptedSecret String    @map("encrypted_secret")
+  status          String    @default("ACTIVE")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  lastUsedAt      DateTime? @map("last_used_at")
+  revokedAt       DateTime? @map("revoked_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([status], map: "idx_api_credentials_status")
+  @@map("api_credentials")
+}
+
+// =====================================================================
+// ===== COLLAB 协同域（ENG-002 V2.2 随 §6 解冻启用，支撑 E81–E114） =====
+// =====================================================================
+
+/// 班级。教师创建，6 位加入码供学生自助入班；归档后只读。
+/// status: ACTIVE|ARCHIVED   subject: Subject 枚举   stage: SchoolStage 枚举
+model Class {
+  id        String   @id @default(cuid())
+  teacherId String   @map("teacher_id")
+  name      String
+  code      String   @unique(map: "uq_classes_code")
+  subject   String?
+  grade     String?
+  stage     String?
+  status    String   @default("ACTIVE")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  teacher       User            @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  members       ClassMember[]
+  assignmentLinks AssignmentClass[]
+
+  @@index([teacherId, createdAt], map: "idx_classes_teacher_created")
+  @@index([status, teacherId], map: "idx_classes_status")
+  @@map("classes")
+}
+
+/// 班级成员关系表。界定班内身份（TEACHER|STUDENT），withClassTeacher/withClassMember 的依据。
+model ClassMember {
+  id        String   @id @default(cuid())
+  classId   String   @map("class_id")
+  userId    String   @map("user_id")
+  role      String
+  joinedAt  DateTime @default(now()) @map("joined_at")
+
+  klass Class @relation(fields: [classId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([classId, userId], map: "uq_class_members_class_user")
+  @@index([userId, classId], map: "idx_class_members_user")
+  @@map("class_members")
+}
+
+/// 作业。截止时间拆成日期 + 时点两列（默认 23:59）；late/missing 由应用层派生，不落库。
+/// status: DRAFT|PUBLISHED|CLOSED
+model Assignment {
+  id            String   @id @default(cuid())
+  createdBy     String   @map("created_by")
+  title         String
+  subject       String?
+  description   String?
+  requirement   String?
+  deadline      DateTime
+  deadlineTime  String   @default("23:59") @map("deadline_time")
+  allowResubmit Boolean  @default(false) @map("allow_resubmit")
+  status        String   @default("PUBLISHED")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  author     User                   @relation(fields: [createdBy], references: [id], onDelete: Cascade)
+  classes    AssignmentClass[]
+  questions  AssignmentQuestion[]
+  submissions AssignmentSubmission[]
+
+  @@index([createdBy, deadline], map: "idx_assignments_created_deadline")
+  @@index([status, deadline], map: "idx_assignments_status_deadline")
+  @@map("assignments")
+}
+
+/// 作业与班级的多对多关联（跨班布置）。单班也写一行，查询口径统一。
+model AssignmentClass {
+  id           String   @id @default(cuid())
+  assignmentId String   @map("assignment_id")
+  classId      String   @map("class_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  assignment Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  klass      Class      @relation(fields: [classId], references: [id], onDelete: Cascade)
+
+  @@unique([assignmentId, classId], map: "uq_assignment_classes_pair")
+  @@index([classId, assignmentId], map: "idx_assignment_classes_class")
+  @@map("assignment_classes")
+}
+
+/// 作业题目。可引用已有错题（source_entry_id）或纯文本/图片题。
+model AssignmentQuestion {
+  id            String   @id @default(cuid())
+  assignmentId  String   @map("assignment_id")
+  sourceEntryId String?  @map("source_entry_id")
+  orderNo       Int      @default(1) @map("order_no")
+  text          String?
+  imageId       String?  @map("image_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  assignment Assignment  @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  sourceEntry WrongEntry? @relation(fields: [sourceEntryId], references: [id], onDelete: SetNull)
+  image       EntryImage?  @relation(fields: [imageId], references: [id], onDelete: SetNull)
+
+  @@index([assignmentId, orderNo], map: "idx_assignment_questions_asg_order")
+  @@index([sourceEntryId], map: "idx_assignment_questions_entry")
+  @@map("assignment_questions")
+}
+
+/// 作业提交。status: SUBMITTED（待批改）|GRADED（已批改）；is_late 由提交时刻与截止时间比较后落库。
+/// 缺交（MISSING）不落库，由 E97 按「无提交行 + 已过期」派生。
+/// grading_items：逐题批注 JSON 字符串（[{questionId,verdict,comment}]），与 wrong_entries.source_meta 同口径。
+model AssignmentSubmission {
+  id             String    @id @default(cuid())
+  assignmentId   String    @map("assignment_id")
+  studentId      String    @map("student_id")
+  text           String?
+  status         String    @default("SUBMITTED")
+  score          Int?
+  teacherComment String?   @map("teacher_comment")
+  gradingItems   String?   @map("grading_items")
+  isLate         Boolean   @default(false) @map("is_late")
+  resubmitCount  Int       @default(0) @map("resubmit_count")
+  submittedAt    DateTime  @default(now()) @map("submitted_at")
+  gradedAt       DateTime? @map("graded_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  assignment Assignment       @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  student    User             @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  images     SubmissionImage[]
+
+  @@unique([assignmentId, studentId], map: "uq_assignment_submissions_pair")
+  @@index([studentId, submittedAt], map: "idx_assignment_submissions_student")
+  @@index([assignmentId, status], map: "idx_assignment_submissions_status")
+  @@map("assignment_submissions")
+}
+
+/// 提交图片。只存落盘键与元数据，不存 dataURL；读取一律走 E100 鉴权路由。
+/// kind: SUBMISSION|ASSIGNMENT_Q
+model SubmissionImage {
+  id           String   @id @default(cuid())
+  submissionId String   @map("submission_id")
+  kind         String   @default("SUBMISSION")
+  orderNo      Int      @default(1) @map("order_no")
+  storageKey   String   @map("storage_key")
+  fileName     String?  @map("file_name")
+  sizeBytes    Int      @map("size_bytes")
+  width        Int?
+  height       Int?
+  compressed   Boolean  @default(false)
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  submission AssignmentSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  @@index([submissionId, orderNo], map: "idx_submission_images_sub_order")
+  @@index([storageKey], map: "idx_submission_images_key")
+  @@map("submission_images")
+}
+
+/// 家长-学生绑定。状态机 PENDING→CONFIRMED→REJECTED/REVOKED，withParentOf 的唯一依据。
+/// 「同一 (parent, student) 仅一条非 REVOKED 记录」由应用层 + E106 前置校验保证
+/// （SQLite 无 partial unique index，双库红线禁 native 特性）。
+model ParentBinding {
+  id          String    @id @default(cuid())
+  parentId    String    @map("parent_id")
+  studentId   String    @map("student_id")
+  parentName  String?   @map("parent_name")
+  status      String    @default("PENDING")
+  requestedAt DateTime  @default(now()) @map("requested_at")
+  confirmedAt DateTime? @map("confirmed_at")
+  revokedAt   DateTime? @map("revoked_at")
+
+  parent  User @relation("ParentBindingParent", fields: [parentId], references: [id], onDelete: Cascade)
+  student User @relation("ParentBindingStudent", fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@index([parentId, status], map: "idx_parent_bindings_parent_status")
+  @@index([studentId, status], map: "idx_parent_bindings_student_status")
+  @@index([parentId, studentId], map: "idx_parent_bindings_pair")
+  @@map("parent_bindings")
+}
+
+/// 家长绑定码（R101：学生生成的 6 位一次性码，24h 有效；/api/parents 复数域使用）
+model BindingCode {
+  id        String    @id @default(cuid())
+  studentId String    @map("student_id")
+  code      String
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  student User @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([code], map: "uq_binding_codes_code")
+  @@index([studentId, expiresAt], map: "idx_binding_codes_student_expires")
+  @@map("binding_codes")
+}
+
+/// 学习提醒设置（R102/R103：家长按孩子配置频率与阈值；/api/parents 复数域使用）
+model StudyReminder {
+  id        String   @id @default(cuid())
+  parentId  String   @map("parent_id")
+  childId   String   @map("child_id")
+  enabled   Boolean  @default(true)
+  frequency String   @default("daily")
+  threshold Int      @default(3)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  parent User @relation("StudyReminderParent", fields: [parentId], references: [id], onDelete: Cascade)
+  child  User @relation("StudyReminderChild", fields: [childId], references: [id], onDelete: Cascade)
+
+  @@unique([parentId, childId], map: "uq_study_reminders_parent_child")
+  @@index([parentId], map: "idx_study_reminders_parent")
+  @@map("study_reminders")
+}

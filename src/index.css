@@ -1,0 +1,142 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+}
+
+body {
+  font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
+  color: #1E293B;
+  background: #F0F6FF;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Formula rendering styles */
+.formula-content p {
+  margin: 0.5em 0;
+  line-height: 1.8;
+}
+.formula-content h2, .formula-content h3, .formula-content h4 {
+  font-weight: 600;
+  margin: 0.8em 0 0.4em;
+}
+.formula-content ul {
+  padding-left: 1.5em;
+  list-style: disc;
+}
+.formula-content code {
+  background: #e2e8f0;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 0.9em;
+}
+.formula-content .inline-formula {
+  font-family: 'Cambria Math', 'Times New Roman', serif;
+  font-style: italic;
+  color: #1e40af;
+}
+.formula-content .block-formula {
+  display: block;
+  text-align: center;
+  margin: 1em 0;
+  font-family: 'Cambria Math', 'Times New Roman', serif;
+  font-size: 1.1em;
+  color: #1e40af;
+}
+
+/* ================================================================== */
+/* 打印模块（D32）                                                      */
+/* ================================================================== */
+
+/* —— 屏幕上的 A4 纸张预览：按 mm 渲染，与真实打印尺寸 1:1 —— */
+.a4-page {
+  width: 210mm;
+  min-height: 297mm;
+  padding: 14mm 15mm 16mm;
+  margin-bottom: 10px;
+}
+
+/* 打印时强制保留背景色（标签底色、解析灰底等） */
+.a4-page,
+.print-question,
+.print-q-image {
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+/* —— 打印媒体：只输出 A4 内容，隐藏全部导航与控制面板 —— */
+@media print {
+  /* 打印中不需要打印的元素 */
+  .no-print {
+    display: none !important;
+  }
+
+  html,
+  body,
+  #root {
+    height: auto !important;
+    background: #ffffff !important;
+  }
+
+  /* 可见性隔离：页面上除打印纸外全部不可见，
+     打印纸脱离文档流定位到页面左上角，绕开布局容器的
+     h-screen / overflow:hidden 裁剪，保证多页完整输出 */
+  body * {
+    visibility: hidden;
+  }
+  .print-sheets,
+  .print-sheets * {
+    visibility: visible;
+  }
+  .print-sheets {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+  }
+
+  /* 纸张复位为普通文档流，页边距交给 @page 边距盒 */
+  .a4-page {
+    width: auto;
+    min-height: auto;
+    padding: 0;
+    margin: 0;
+    box-shadow: none !important;
+  }
+
+  /* 屏幕专用页眉页脚隐藏（打印由 @page 边距盒输出） */
+  .a4-header,
+  .a4-footer {
+    display: none !important;
+  }
+
+  /* 每题独立分页：每题之后强制换页（最后一题不换，避免空白尾页） */
+  .a4-page--single {
+    break-after: page;
+  }
+  .a4-page--single:last-child {
+    break-after: auto;
+  }
+
+  /* 单题内部不在元素中间断页 */
+  .print-question {
+    break-inside: avoid;
+  }
+
+  /* 紧凑模式题目之间留间距 */
+  .print-sheets .space-y-7 > * + * {
+    margin-top: 1.6em;
+  }
+}
+

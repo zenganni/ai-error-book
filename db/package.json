@@ -1,0 +1,41 @@
+{
+  "name": "ai-error-book-db",
+  "version": "2.2.0",
+  "private": true,
+  "description": "AI 错题本数据库（ENG-002 V2.2：26 表 / 7 域，双库 SQLite + PostgreSQL）。仅含数据库结构、迁移、种子，不含后端服务。",
+  "scripts": {
+    "db:generate": "prisma generate",
+    "db:use:sqlite": "prisma generate --schema prisma/schema.prisma",
+    "db:use:pg": "prisma generate --schema prisma/pg/schema.prisma",
+    "db:sync:pg": "node scripts/sync-pg-schema.mjs",
+    "db:parity": "node scripts/check-schema-parity.mjs",
+    "db:setup": "node scripts/check-schema-parity.mjs && prisma generate --schema prisma/schema.prisma && prisma migrate deploy && prisma db seed",
+    "db:setup:pg": "node scripts/check-schema-parity.mjs && prisma generate --schema prisma/pg/schema.prisma && prisma migrate deploy --schema prisma/pg/schema.prisma && prisma db seed",
+    "db:migrate:sqlite": "prisma migrate dev --name",
+    "db:migrate:pg": "prisma migrate dev --schema prisma/pg/schema.prisma --name",
+    "db:deploy": "prisma migrate deploy",
+    "db:deploy:pg": "prisma migrate deploy --schema prisma/pg/schema.prisma",
+    "db:seed": "prisma db seed",
+    "db:reset": "prisma migrate reset --force",
+    "db:studio": "prisma studio",
+    "db:ddl:sqlite": "prisma migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script",
+    "db:ddl:pg": "prisma migrate diff --from-empty --to-schema-datamodel prisma/pg/schema.prisma --script"
+  },
+  "prisma": {
+    "seed": "node --import tsx prisma/seed.ts"
+  },
+  "dependencies": {
+    "@prisma/client": "5.20.0"
+  },
+  "devDependencies": {
+    "@types/bcryptjs": "2.4.6",
+    "@types/node": "20.14.10",
+    "bcryptjs": "2.4.3",
+    "prisma": "5.20.0",
+    "tsx": "4.19.1",
+    "typescript": "5.6.2"
+  },
+  "engines": {
+    "node": ">=18.17"
+  }
+}
